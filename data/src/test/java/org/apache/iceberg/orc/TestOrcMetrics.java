@@ -139,6 +139,101 @@ public class TestOrcMetrics extends TestMetrics {
     assertThat(actualLower).isEqualTo(1500L);
   }
 
+  @Test
+  public void importedFileWithLeadingNaNOmitsFloatAndDoubleBounds() throws IOException {
+    Schema schema =
+        new Schema(
+            Types.NestedField.optional(1, "doubleCol", Types.DoubleType.get()),
+            Types.NestedField.optional(2, "floatCol", Types.FloatType.get()));
+
+    Metrics metrics =
+        importedMetrics(
+            schema,
+            record(schema, Double.NaN, Float.NaN),
+            record(schema, 1.0D, 1.0F),
+            record(schema, 2.0D, 2.0F));
+
+    assertThat(metrics.lowerBounds()).doesNotContainKeys(1, 2);
+    assertThat(metrics.upperBounds()).doesNotContainKeys(1, 2);
+    assertThat(metrics.nanValueCounts()).doesNotContainKeys(1, 2);
+  }
+
+  @Test
+  public void importedFileWithNonLeadingNaNKeepsRealBounds() throws IOException {
+    Schema schema =
+        new Schema(
+            Types.NestedField.optional(1, "doubleCol", Types.DoubleType.get()),
+            Types.NestedField.optional(2, "floatCol", Types.FloatType.get()));
+
+    Metrics metrics =
+        importedMetrics(
+            schema,
+            record(schema, 1.0D, 1.0F),
+            record(schema, Double.NaN, Float.NaN),
+            record(schema, 2.0D, 2.0F));
+
+    assertThat(
+            Conversions.<Double>fromByteBuffer(
+                Types.DoubleType.get(), metrics.lowerBounds().get(1)))
+        .isEqualTo(1.0D);
+    assertThat(
+            Conversions.<Double>fromByteBuffer(
+                Types.DoubleType.get(), metrics.upperBounds().get(1)))
+        .isEqualTo(2.0D);
+    assertThat(
+            Conversions.<Float>fromByteBuffer(Types.FloatType.get(), metrics.lowerBounds().get(2)))
+        .isEqualTo(1.0F);
+    assertThat(
+            Conversions.<Float>fromByteBuffer(Types.FloatType.get(), metrics.upperBounds().get(2)))
+        .isEqualTo(2.0F);
+  }
+
+  @Test
+  public void importedFileKeepsGenuineInfiniteBounds() throws IOException {
+    Schema schema =
+        new Schema(
+            Types.NestedField.optional(1, "doubleCol", Types.DoubleType.get()),
+            Types.NestedField.optional(2, "floatCol", Types.FloatType.get()));
+
+    Metrics metrics =
+        importedMetrics(
+            schema,
+            record(schema, Double.NEGATIVE_INFINITY, Float.NEGATIVE_INFINITY),
+            record(schema, 1.0D, 1.0F),
+            record(schema, Double.POSITIVE_INFINITY, Float.POSITIVE_INFINITY));
+
+    assertThat(
+            Conversions.<Double>fromByteBuffer(
+                Types.DoubleType.get(), metrics.lowerBounds().get(1)))
+        .isEqualTo(Double.NEGATIVE_INFINITY);
+    assertThat(
+            Conversions.<Double>fromByteBuffer(
+                Types.DoubleType.get(), metrics.upperBounds().get(1)))
+        .isEqualTo(Double.POSITIVE_INFINITY);
+    assertThat(
+            Conversions.<Float>fromByteBuffer(Types.FloatType.get(), metrics.lowerBounds().get(2)))
+        .isEqualTo(Float.NEGATIVE_INFINITY);
+    assertThat(
+            Conversions.<Float>fromByteBuffer(Types.FloatType.get(), metrics.upperBounds().get(2)))
+        .isEqualTo(Float.POSITIVE_INFINITY);
+  }
+
+  private Metrics importedMetrics(Schema schema, Record... records) throws IOException {
+    OutputFile file = createOutputFile();
+    try (FileAppender<Record> writer =
+        ORC.write(file).schema(schema).createWriterFunc(GenericOrcWriter::buildWriter).build()) {
+      writer.addAll(Lists.newArrayList(records));
+    }
+    return OrcMetrics.fromInputFile(file.toInputFile());
+  }
+
+  private Record record(Schema schema, double doubleValue, float floatValue) {
+    GenericRecord record = GenericRecord.create(schema);
+    record.set(0, doubleValue);
+    record.set(1, floatValue);
+    return record;
+  }
+
   @Override
   protected <T> void assertBounds(
       int fieldId, Type type, T lowerBound, T upperBound, Metrics metrics) {

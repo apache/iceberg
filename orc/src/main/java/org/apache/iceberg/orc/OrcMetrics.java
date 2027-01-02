@@ -246,12 +246,15 @@ public class OrcMetrics {
         min = fieldMetrics.lowerBound();
       } else {
         // imported files will not have metrics that were tracked by Iceberg, so fall back to the
-        // file's metrics.
-        min =
-            replaceNaN(
-                ((DoubleColumnStatistics) columnStats).getMinimum(), Double.NEGATIVE_INFINITY);
-        if (type.typeId() == Type.TypeID.FLOAT) {
-          min = ((Double) min).floatValue();
+        // file's metrics. NaN statistics mean the bounds are unreliable, so omit both bounds
+        // rather than recording infinite bounds that no row holds.
+        DoubleColumnStatistics doubleStats = (DoubleColumnStatistics) columnStats;
+        double statsMin = doubleStats.getMinimum();
+        if (!Double.isNaN(statsMin) && !Double.isNaN(doubleStats.getMaximum())) {
+          min = statsMin;
+          if (type.typeId() == Type.TypeID.FLOAT) {
+            min = ((Double) min).floatValue();
+          }
         }
       }
     } else if (columnStats instanceof StringColumnStatistics) {
@@ -299,12 +302,15 @@ public class OrcMetrics {
         max = fieldMetrics.upperBound();
       } else {
         // imported files will not have metrics that were tracked by Iceberg, so fall back to the
-        // file's metrics.
-        max =
-            replaceNaN(
-                ((DoubleColumnStatistics) columnStats).getMaximum(), Double.POSITIVE_INFINITY);
-        if (type.typeId() == Type.TypeID.FLOAT) {
-          max = ((Double) max).floatValue();
+        // file's metrics. NaN statistics mean the bounds are unreliable, so omit both bounds
+        // rather than recording infinite bounds that no row holds.
+        DoubleColumnStatistics doubleStats = (DoubleColumnStatistics) columnStats;
+        double statsMax = doubleStats.getMaximum();
+        if (!Double.isNaN(statsMax) && !Double.isNaN(doubleStats.getMinimum())) {
+          max = statsMax;
+          if (type.typeId() == Type.TypeID.FLOAT) {
+            max = ((Double) max).floatValue();
+          }
         }
       }
     } else if (columnStats instanceof StringColumnStatistics) {
@@ -338,10 +344,6 @@ public class OrcMetrics {
       return ChronoUnit.NANOS.between(DateTimeUtil.EPOCH, instant.atOffset(ZoneOffset.UTC));
     }
     return DateTimeUtil.microsFromInstant(instant);
-  }
-
-  private static Object replaceNaN(double value, double replacement) {
-    return Double.isNaN(value) ? replacement : value;
   }
 
   private static Object truncateIfNeeded(
