@@ -267,6 +267,61 @@ class TestTriggerManagerOperator extends MiniClusterTestBase {
   }
 
   @Test
+  void lockReleaseBeforeLockIsAcquiredDoesNotFail() throws Exception {
+    TriggerManagerOperator operator =
+        createOperator(
+            new TriggerEvaluator.Builder().timeout(Duration.ofMillis(1)).build(),
+            new MockOperatorEventGateway());
+    try (OneInputStreamOperatorTestHarness<TableChange, Trigger> ignored =
+        createHarness(operator)) {
+      assertThat(operator.lockTime()).isNull();
+
+      operator.handleOperatorEvent(new LockReleaseEvent(tableName, 10));
+
+      assertThat(operator.lockTime()).isNull();
+    }
+  }
+
+  @Test
+  void secondLockReleaseDoesNotFail() throws Exception {
+    TriggerManagerOperator operator =
+        createOperator(
+            new TriggerEvaluator.Builder().timeout(Duration.ofMillis(1)).build(),
+            new MockOperatorEventGateway());
+    try (OneInputStreamOperatorTestHarness<TableChange, Trigger> testHarness =
+        createHarness(operator)) {
+      testHarness.setProcessingTime(10);
+      testHarness.processElement(TableChange.empty(), 10);
+
+      assertThat(operator.lockTime()).isNotNull();
+
+      operator.handleOperatorEvent(new LockReleaseEvent(tableName, 10));
+      operator.handleOperatorEvent(new LockReleaseEvent(tableName, 11));
+
+      assertThat(operator.lockTime()).isNull();
+    }
+  }
+
+  @Test
+  void staleLockReleaseDoesNotReleaseCurrentLock() throws Exception {
+    TriggerManagerOperator operator =
+        createOperator(
+            new TriggerEvaluator.Builder().commitCount(1).build(), new MockOperatorEventGateway());
+    try (OneInputStreamOperatorTestHarness<TableChange, Trigger> testHarness =
+        createHarness(operator)) {
+      testHarness.setProcessingTime(10);
+      testHarness.processElement(TableChange.builder().commitCount(1).build(), 10);
+
+      Long currentLockTime = operator.lockTime();
+      assertThat(currentLockTime).isNotNull();
+
+      operator.handleOperatorEvent(new LockReleaseEvent(tableName, currentLockTime - 1));
+
+      assertThat(operator.lockTime()).isEqualTo(currentLockTime);
+    }
+  }
+
+  @Test
   void testTimeout() throws Exception {
     TriggerManagerOperator operator =
         createOperator(
