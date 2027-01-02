@@ -41,6 +41,7 @@ public final class Puffin {
     private final OutputFile outputFile;
     private final Map<String, String> properties = Maps.newLinkedHashMap();
     private boolean compressFooter = false;
+    private boolean overwrite = false;
     private PuffinCompressionCodec defaultBlobCompression = PuffinCompressionCodec.NONE;
 
     private WriteBuilder(OutputFile outputFile) {
@@ -79,8 +80,15 @@ public final class Puffin {
       return this;
     }
 
+    /** Overwrites the file if it already exists. By default, overwrite is disabled. */
+    public WriteBuilder overwrite() {
+      this.overwrite = true;
+      return this;
+    }
+
     public PuffinWriter build() {
-      return new PuffinWriter(outputFile, properties, compressFooter, defaultBlobCompression);
+      return new PuffinWriter(
+          outputFile, properties, compressFooter, defaultBlobCompression, overwrite);
     }
   }
 
