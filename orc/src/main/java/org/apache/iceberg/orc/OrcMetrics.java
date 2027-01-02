@@ -249,9 +249,8 @@ public class OrcMetrics {
         // file's metrics. NaN statistics mean the bounds are unreliable, so omit both bounds
         // rather than recording infinite bounds that no row holds.
         DoubleColumnStatistics doubleStats = (DoubleColumnStatistics) columnStats;
-        double statsMin = doubleStats.getMinimum();
-        if (!Double.isNaN(statsMin) && !Double.isNaN(doubleStats.getMaximum())) {
-          min = statsMin;
+        if (hasNonNaNBounds(doubleStats)) {
+          min = doubleStats.getMinimum();
           if (type.typeId() == Type.TypeID.FLOAT) {
             min = ((Double) min).floatValue();
           }
@@ -305,9 +304,8 @@ public class OrcMetrics {
         // file's metrics. NaN statistics mean the bounds are unreliable, so omit both bounds
         // rather than recording infinite bounds that no row holds.
         DoubleColumnStatistics doubleStats = (DoubleColumnStatistics) columnStats;
-        double statsMax = doubleStats.getMaximum();
-        if (!Double.isNaN(statsMax) && !Double.isNaN(doubleStats.getMinimum())) {
-          max = statsMax;
+        if (hasNonNaNBounds(doubleStats)) {
+          max = doubleStats.getMaximum();
           if (type.typeId() == Type.TypeID.FLOAT) {
             max = ((Double) max).floatValue();
           }
@@ -335,6 +333,10 @@ public class OrcMetrics {
     }
     return Optional.ofNullable(
         Conversions.toByteBuffer(type, truncateIfNeeded(Bound.UPPER, type, max, metricsMode)));
+  }
+
+  private static boolean hasNonNaNBounds(DoubleColumnStatistics doubleStats) {
+    return !Double.isNaN(doubleStats.getMinimum()) && !Double.isNaN(doubleStats.getMaximum());
   }
 
   private static long timestampBound(Type type, Instant instant) {
