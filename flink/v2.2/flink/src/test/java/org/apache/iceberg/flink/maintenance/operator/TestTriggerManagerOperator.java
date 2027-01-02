@@ -267,6 +267,22 @@ class TestTriggerManagerOperator extends MiniClusterTestBase {
   }
 
   @Test
+  void lockReleaseBeforeLockIsAcquiredDoesNotFail() throws Exception {
+    TriggerManagerOperator operator =
+        createOperator(
+            new TriggerEvaluator.Builder().timeout(Duration.ofMillis(1)).build(),
+            new MockOperatorEventGateway());
+    try (OneInputStreamOperatorTestHarness<TableChange, Trigger> testHarness =
+        createHarness(operator)) {
+      assertThat(operator.lockTime()).isNull();
+
+      operator.handleOperatorEvent(new LockReleaseEvent(tableName, 10));
+
+      assertThat(operator.lockTime()).isNull();
+    }
+  }
+
+  @Test
   void testTimeout() throws Exception {
     TriggerManagerOperator operator =
         createOperator(

@@ -255,7 +255,7 @@ class TriggerManagerOperator extends AbstractStreamOperator<Trigger>
   @VisibleForTesting
   void handleLockRelease(LockReleaseEvent event) {
     if (lockTime == null) {
-      LOG.debug("Ignoring lock release event because the lock is already released: {}", event);
+      LOG.debug("Ignoring lock release event because no lock is currently held: {}", event);
       return;
     }
 
