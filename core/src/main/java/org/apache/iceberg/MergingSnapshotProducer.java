@@ -441,7 +441,8 @@ abstract class MergingSnapshotProducer<ThisT> extends SnapshotProducer<ThisT> {
       TableMetadata base,
       Long startingSnapshotId,
       Expression conflictDetectionFilter,
-      Snapshot parent) {
+      Snapshot parent,
+      boolean canMergeConcurrentDVs) {
     Set<String> referencedDataFiles =
         addedDeleteFiles.stream()
             .filter(ContentFileUtil::isDV)
@@ -457,14 +458,21 @@ abstract class MergingSnapshotProducer<ThisT> extends SnapshotProducer<ThisT> {
       }
     }
 
-    CommitValidator.newValidator()
-        .io(ops().io())
-        .startingSnapshotId(startingSnapshotId)
-        .caseSensitive(caseSensitive)
-        .scanWith(workerPool())
-        .conflictDetectionFilter(conflictDetectionFilter)
-        .setParent(base, parent)
-        .assertNoNewDVsFor(referencedDataFiles);
+    CommitValidator validator =
+        CommitValidator.newValidator()
+            .io(ops().io())
+            .startingSnapshotId(startingSnapshotId)
+            .caseSensitive(caseSensitive)
+            .scanWith(workerPool())
+            .conflictDetectionFilter(conflictDetectionFilter)
+            .setParent(base, parent);
+
+    if (canMergeConcurrentDVs && manifestListProducer != null) {
+      // an empty result undoes concurrent DV merges from an earlier attempt
+      manifestListProducer.mergeConcurrentDVs(validator.mergeableNewDVsFor(referencedDataFiles));
+    } else {
+      validator.assertNoNewDVsFor(referencedDataFiles);
+    }
   }
 
   @Override
@@ -566,6 +574,14 @@ abstract class MergingSnapshotProducer<ThisT> extends SnapshotProducer<ThisT> {
   @Override
   protected void cleanUncommitted(Set<String> committed) {
     producer.cleanUncommitted(committed);
+  }
+
+  @Override
+  protected void cleanAll() {
+    super.cleanAll();
+    if (manifestListProducer != null) {
+      manifestListProducer.deleteMergedDVFiles();
+    }
   }
 
   @Override
