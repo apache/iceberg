@@ -62,6 +62,8 @@ import org.apache.iceberg.actions.SizeBasedFileRewritePlanner;
 import org.apache.iceberg.catalog.TableIdentifier;
 import org.apache.iceberg.data.FileHelpers;
 import org.apache.iceberg.data.GenericRecord;
+import org.apache.iceberg.deletes.BaseDVFileWriter;
+import org.apache.iceberg.deletes.DVFileWriter;
 import org.apache.iceberg.deletes.DeleteGranularity;
 import org.apache.iceberg.exceptions.ValidationException;
 import org.apache.iceberg.expressions.Expression;
@@ -69,6 +71,7 @@ import org.apache.iceberg.expressions.Expressions;
 import org.apache.iceberg.io.CloseableIterable;
 import org.apache.iceberg.io.DeleteSchemaUtil;
 import org.apache.iceberg.io.OutputFile;
+import org.apache.iceberg.io.OutputFileFactory;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
@@ -949,6 +952,48 @@ public class TestRewritePositionDeleteFilesAction extends CatalogTestBase {
     assertThat(dvRecords(table)).hasSize(1);
     assertEquals("Rows must match", expectedRecords, records(table));
     assertEquals("Position deletes must match", expectedDeletes, deleteRecords(table));
+  }
+
+  @Test
+  public void testRewriteMergesDVAndPositionDeletesOfSameDataFile() throws IOException {
+    Table table = createTableUnpartitioned(1, SCALE);
+    DataFile dataFile = TestHelpers.dataFiles(table).get(0);
+    writePosDeletes(table, dataFile, 0, 100);
+    table.updateProperties().set(TableProperties.FORMAT_VERSION, "3").commit();
+
+    // the DV holds the earlier positions too, and the position delete file stays in the table
+    writeDV(table, dataFile, 0, 200);
+    assertThat(deleteFiles(table)).hasSize(2);
+
+    List<Object[]> expectedRecords = records(table);
+    assertThat(expectedRecords).hasSize(SCALE - 200);
+
+    Result result =
+        SparkActions.get(spark)
+            .rewritePositionDeletes(table)
+            .option(SizeBasedFileRewritePlanner.REWRITE_ALL, "true")
+            .execute();
+
+    assertThat(result.rewrittenDeleteFilesCount()).isEqualTo(2);
+    assertThat(deleteFiles(table)).hasSize(1).allMatch(file -> file.format() == FileFormat.PUFFIN);
+    assertThat(dvRecords(table)).hasSize(1);
+    assertThat(deleteRecords(table)).hasSize(200);
+    assertEquals("Rows must match", expectedRecords, records(table));
+  }
+
+  private void writeDV(Table table, DataFile dataFile, int fromPos, int toPos) throws IOException {
+    OutputFileFactory fileFactory =
+        OutputFileFactory.builderFor(table, 1, 1).format(FileFormat.PUFFIN).build();
+    DVFileWriter writer = new BaseDVFileWriter(fileFactory, path -> null);
+    try (DVFileWriter closeableWriter = writer) {
+      for (long pos = fromPos; pos < toPos; pos++) {
+        closeableWriter.delete(dataFile.location(), pos, table.spec(), dataFile.partition());
+      }
+    }
+
+    RowDelta rowDelta = table.newRowDelta();
+    writer.result().deleteFiles().forEach(rowDelta::addDeletes);
+    rowDelta.commit();
   }
 
   private DeleteFile writePosDeletes(Table table, DataFile dataFile, int fromPos, int toPos)

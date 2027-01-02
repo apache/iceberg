@@ -31,6 +31,7 @@ import java.util.stream.Collectors;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.DataFiles;
 import org.apache.iceberg.DeleteFile;
+import org.apache.iceberg.FileFormat;
 import org.apache.iceberg.FileMetadata;
 import org.apache.iceberg.PartitionData;
 import org.apache.iceberg.PartitionSpec;
@@ -164,6 +165,23 @@ class TestBinPackRewritePositionDeletePlanner {
     assertThat(groups).hasSize(3);
     assertThat(groups.stream().map(RewriteGroupBase::inputFileNum))
         .containsExactlyInAnyOrder(3, 2, 1);
+  }
+
+  @Test
+  void testFormatVersion3GroupsPositionDeleteAndDVInOnePartition() {
+    table.newRowDelta().addRows(FILE_1).addDeletes(newDeleteFile(FILE_1.partition(), 10)).commit();
+    table.updateProperties().set(TableProperties.FORMAT_VERSION, "3").commit();
+    table.newRowDelta().addDeletes(newDV(FILE_1)).commit();
+
+    BinPackRewritePositionDeletePlanner planner = new BinPackRewritePositionDeletePlanner(table);
+    planner.init(ImmutableMap.of());
+
+    FileRewritePlan<FileGroupInfo, PositionDeletesScanTask, DeleteFile, RewritePositionDeletesGroup>
+        plan = planner.plan();
+
+    List<RewritePositionDeletesGroup> groups = Lists.newArrayList(plan.groups().iterator());
+    assertThat(groups).hasSize(1);
+    assertThat(groups.get(0).inputFileNum()).isEqualTo(2);
   }
 
   @Test
@@ -316,6 +334,20 @@ class TestBinPackRewritePositionDeletePlanner {
         .withPath("/path/to/data-" + UUID.randomUUID() + ".parquet")
         .withFileSizeInBytes(10)
         .withPartitionPath(partitionPath)
+        .withRecordCount(1)
+        .build();
+  }
+
+  private static DeleteFile newDV(DataFile dataFile) {
+    return FileMetadata.deleteFileBuilder(TestBase.SPEC)
+        .ofPositionDeletes()
+        .withPath("/path/to/dv-" + UUID.randomUUID() + ".puffin")
+        .withFormat(FileFormat.PUFFIN)
+        .withFileSizeInBytes(10)
+        .withPartition(dataFile.partition())
+        .withReferencedDataFile(dataFile.location())
+        .withContentOffset(4)
+        .withContentSizeInBytes(6)
         .withRecordCount(1)
         .build();
   }
