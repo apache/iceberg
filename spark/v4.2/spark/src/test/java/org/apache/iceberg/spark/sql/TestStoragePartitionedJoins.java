@@ -32,6 +32,7 @@ import org.apache.iceberg.Table;
 import org.apache.iceberg.TableProperties;
 import org.apache.iceberg.expressions.Expressions;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
+import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.spark.SparkCatalogConfig;
@@ -773,6 +774,73 @@ public class TestStoragePartitionedJoins extends TestBaseWithCatalog {
             + "ORDER BY t1.id, t1.int_col, t1.dep, t2.id, t2.int_col, t2.dep",
         tableName,
         otherTableName);
+  }
+
+  @Test
+  public void testJoinsWithNullKeysAndOneSideReducingBuckets() {
+    checkJoinsWithNullKeys("INT", "bucket(8, join_col)", "bucket(4, join_col)", "1", "2");
+  }
+
+  @Test
+  public void testJoinsWithNullKeysAndBothSidesReducingBuckets() {
+    checkJoinsWithNullKeys("INT", "bucket(4, join_col)", "bucket(6, join_col)", "1", "2");
+  }
+
+  @Test
+  public void testJoinsWithNullKeysAndHourToDays() {
+    checkJoinsWithNullKeys(
+        "TIMESTAMP",
+        "hours(join_col)",
+        "days(join_col)",
+        "TIMESTAMP '2024-11-10 10:00:00'",
+        "TIMESTAMP '2024-11-11 11:00:00'");
+  }
+
+  private void checkJoinsWithNullKeys(
+      String joinColumnType,
+      String transform,
+      String otherTransform,
+      String firstKey,
+      String secondKey) {
+    String createTableStmt =
+        "CREATE TABLE %s (id BIGINT, join_col %s) "
+            + "USING iceberg "
+            + "PARTITIONED BY (%s) "
+            + "TBLPROPERTIES (%s)";
+    String insertStmt = "INSERT INTO %s VALUES (1L, %s), (2L, %s), (3L, NULL)";
+
+    sql(
+        createTableStmt,
+        tableName,
+        joinColumnType,
+        transform,
+        tablePropsAsString(TABLE_PROPERTIES));
+    configurePlanningMode(tableName, planningMode);
+    sql(insertStmt, tableName, firstKey, secondKey);
+
+    sql(
+        createTableStmt,
+        tableName(OTHER_TABLE_NAME),
+        joinColumnType,
+        otherTransform,
+        tablePropsAsString(TABLE_PROPERTIES));
+    configurePlanningMode(tableName(OTHER_TABLE_NAME), planningMode);
+    sql(insertStmt, tableName(OTHER_TABLE_NAME), firstKey, secondKey);
+
+    // inner joins don't read null keys, so check outer joins
+    for (String joinType : ImmutableList.of("LEFT", "FULL")) {
+      assertPartitioningAwarePlan(
+          1, /* expected num of shuffles with SPJ */
+          3, /* expected num of shuffles without SPJ */
+          "SELECT t1.id, t2.id "
+              + "FROM %s t1 "
+              + "%s JOIN %s t2 "
+              + "ON t1.join_col = t2.join_col "
+              + "ORDER BY t1.id, t2.id",
+          tableName,
+          joinType,
+          tableName(OTHER_TABLE_NAME));
+    }
   }
 
   private void checkJoin(String sourceColumnName, String sourceColumnType, String transform)
