@@ -22,7 +22,9 @@ import static org.apache.iceberg.types.Types.NestedField.optional;
 import static org.apache.iceberg.types.Types.NestedField.required;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.TableProperties;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
@@ -95,6 +97,34 @@ public class TestPropertyUtil {
         PropertyUtil.applySchemaChanges(Map.of(prefix + "id", "v"), SCHEMA, dropped);
 
     assertThat(result).isEmpty();
+  }
+
+  @Test
+  void applySchemaChangesTreatsRegexSpecialCharsInColumnPropertyPrefixLiterally() {
+    String prefix = "col[0].";
+    Map<String, String> properties = Map.of(prefix + "id", "true", prefix + "data", "false");
+
+    Map<String, String> renamed =
+        PropertyUtil.applySchemaChanges(properties, List.of(), Map.of("id", "ID"), Set.of(prefix));
+    assertThat(renamed).isEqualTo(Map.of(prefix + "ID", "true", prefix + "data", "false"));
+
+    Map<String, String> dropped =
+        PropertyUtil.applySchemaChanges(properties, List.of("data"), Map.of(), Set.of(prefix));
+    assertThat(dropped).isEqualTo(Map.of(prefix + "id", "true"));
+  }
+
+  @Test
+  void applySchemaChangesTreatsUnclosedRegexCharsInColumnPropertyPrefixLiterally() {
+    String prefix = "col[0.";
+    Map<String, String> properties = Map.of(prefix + "id", "true");
+
+    Map<String, String> renamed =
+        PropertyUtil.applySchemaChanges(properties, List.of(), Map.of("id", "ID"), Set.of(prefix));
+    assertThat(renamed).isEqualTo(Map.of(prefix + "ID", "true"));
+
+    Map<String, String> dropped =
+        PropertyUtil.applySchemaChanges(properties, List.of("id"), Map.of(), Set.of(prefix));
+    assertThat(dropped).isEmpty();
   }
 
   @Test

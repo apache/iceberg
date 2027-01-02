@@ -231,7 +231,7 @@ public class PropertyUtil {
                     columnProperties.stream().filter(key::startsWith).findFirst().orElse(null);
 
                 if (prefix != null) {
-                  String columnAlias = key.replaceFirst(prefix, "");
+                  String columnAlias = key.substring(prefix.length());
                   if (renamedColumns.get(columnAlias) != null) {
                     // The name has changed.
                     String newKey = prefix + renamedColumns.get(columnAlias);
