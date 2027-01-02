@@ -360,7 +360,8 @@ public class BucketFunction implements UnboundFunction {
 
     @Override
     public Integer reduce(Integer bucketNo) {
-      return bucketNo % this.commonDivisor;
+      // the bucket is null for null partition keys
+      return bucketNo == null ? null : bucketNo % this.commonDivisor;
     }
 
     @Override

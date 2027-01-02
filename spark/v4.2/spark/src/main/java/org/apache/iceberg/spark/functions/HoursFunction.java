@@ -140,7 +140,8 @@ public class HoursFunction extends UnaryUnboundFunction {
   public static class HourToDaysReducer implements Reducer<Integer, Integer>, Serializable {
     @Override
     public Integer reduce(Integer hour) {
-      return DateTimeUtil.hoursToDays(hour);
+      // the hour is null for null partition keys
+      return hour == null ? null : DateTimeUtil.hoursToDays(hour);
     }
 
     @Override
