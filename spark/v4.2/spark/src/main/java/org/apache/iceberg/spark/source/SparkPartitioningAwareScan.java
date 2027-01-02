@@ -23,6 +23,7 @@ import java.io.UncheckedIOException;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
@@ -42,6 +43,7 @@ import org.apache.iceberg.io.CloseableIterable;
 import org.apache.iceberg.metrics.ScanReport;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
+import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.spark.Spark3Util;
 import org.apache.iceberg.spark.SparkReadConf;
 import org.apache.iceberg.types.Types.NestedField;
@@ -148,8 +150,24 @@ abstract class SparkPartitioningAwareScan<T extends PartitionScanTask> extends S
     return groupingKeyType;
   }
 
+  // Spark compares the keys of joined tables by position, so the key must list the fields in the
+  // order of the current table spec. Field IDs may not follow that order as v2+ tables reuse the
+  // IDs of re-added fields. The order of scanned specs may differ between scans of the same table.
   private StructType computeGroupingKeyType() {
-    return org.apache.iceberg.Partitioning.groupingKeyType(projection(), specs());
+    StructType keyType = org.apache.iceberg.Partitioning.groupingKeyType(projection(), specs());
+
+    Set<Integer> orderedFieldIds = Sets.newLinkedHashSet();
+    table().spec().fields().forEach(field -> orderedFieldIds.add(field.fieldId()));
+    // key fields that are missing in the current spec go last
+    keyType.fields().forEach(field -> orderedFieldIds.add(field.fieldId()));
+
+    List<NestedField> orderedFields =
+        orderedFieldIds.stream()
+            .map(keyType::field)
+            .filter(Objects::nonNull)
+            .collect(Collectors.toList());
+
+    return StructType.of(orderedFields);
   }
 
   private Transform[] groupingKeyTransforms() {
