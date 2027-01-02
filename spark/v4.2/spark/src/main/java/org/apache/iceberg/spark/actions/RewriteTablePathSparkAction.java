@@ -1017,6 +1017,7 @@ public class RewriteTablePathSparkAction extends BaseSparkAction<RewriteTablePat
             format, EncryptedFiles.plainAsEncryptedOutput(outputFile))
         .partition(partition)
         .spec(spec)
+        .overwrite()
         .build();
   }
 

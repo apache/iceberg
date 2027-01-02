@@ -32,6 +32,7 @@ import java.nio.file.Path;
 import java.util.Random;
 import org.apache.iceberg.Files;
 import org.apache.iceberg.encryption.AesGcmOutputFile;
+import org.apache.iceberg.exceptions.AlreadyExistsException;
 import org.apache.iceberg.inmemory.InMemoryOutputFile;
 import org.apache.iceberg.io.OutputFile;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
@@ -59,6 +60,23 @@ public class TestPuffinWriter {
     assertThatThrownBy(writer::close)
         .isInstanceOf(UnsupportedOperationException.class)
         .hasMessage("Unsupported codec: LZ4");
+  }
+
+  @Test
+  public void testOverwrite() throws Exception {
+    OutputFile outputFile = Files.localOutput(temp.resolve("existing.puffin").toFile());
+    Puffin.write(outputFile).createdBy("first").build().close();
+
+    assertThatThrownBy(() -> Puffin.write(outputFile).build())
+        .isInstanceOf(AlreadyExistsException.class)
+        .hasMessageStartingWith("File already exists");
+
+    Puffin.write(outputFile).createdBy("second").overwrite().build().close();
+
+    try (PuffinReader reader = Puffin.read(outputFile.toInputFile()).build()) {
+      assertThat(reader.fileMetadata().properties())
+          .containsEntry(StandardPuffinProperties.CREATED_BY_PROPERTY, "second");
+    }
   }
 
   @Test

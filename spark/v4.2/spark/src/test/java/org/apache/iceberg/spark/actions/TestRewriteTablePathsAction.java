@@ -1426,6 +1426,44 @@ public class TestRewriteTablePathsAction extends TestBase {
   }
 
   @Test
+  public void testPositionDeletesWithExistingStagingFiles() throws Exception {
+    assumeThat(formatVersion)
+        .as("Delete files require format version 2+")
+        .isGreaterThanOrEqualTo(2);
+
+    String deletedDataFile =
+        SnapshotChanges.builderFor(table).build().addedDataFiles().iterator().next().location();
+    DeleteFile positionDeletes =
+        FileHelpers.writeDeleteFile(
+                table,
+                table.io().newOutputFile(tableLocation + "data/deletes"),
+                Lists.newArrayList(Pair.of(deletedDataFile, 0L)),
+                formatVersion)
+            .first();
+    table.newRowDelta().addDeletes(positionDeletes).commit();
+
+    // position deletes left in staging for another target would not match any copied row
+    actions()
+        .rewriteTablePath(table)
+        .stagingLocation(stagingLocation())
+        .rewriteLocationPrefix(tableLocation, newTableLocation())
+        .execute();
+
+    RewriteTablePath.Result result =
+        actions()
+            .rewriteTablePath(table)
+            .stagingLocation(stagingLocation())
+            .rewriteLocationPrefix(tableLocation, targetTableLocation())
+            .execute();
+    assertThat(result).hasRewrittenDeleteFilePaths(1);
+    copyTableFiles(result);
+
+    List<Object[]> expected = rows(tableLocation);
+    assertThat(expected).hasSize(1);
+    assertEquals("Rows should match after copy", expected, rows(targetTableLocation()));
+  }
+
+  @Test
   public void testPositionDeletesAcrossFiles() throws Exception {
     assumeThat(formatVersion)
         .as("Can't write multiple deletes into a single v3 delete file")
@@ -1485,9 +1523,8 @@ public class TestRewriteTablePathsAction extends TestBase {
    * Test for https://github.com/apache/iceberg/issues/14814
    *
    * <p>This test verifies that rewrite_table_path correctly deduplicates delete files when the same
-   * delete file appears in multiple manifests. Without the DeleteFileSet fix, this test would fail
-   * with AlreadyExistsException because DeleteFile objects don't override equals() and the same
-   * file would be processed multiple times.
+   * delete file appears in multiple manifests. Without the DeleteFileSet fix, the same file would
+   * be processed multiple times because DeleteFile objects don't override equals().
    *
    * <p>The test creates a scenario where the same delete file is added to multiple snapshots,
    * causing it to appear in multiple manifest entries. When these manifests are processed, the same
@@ -1534,7 +1571,6 @@ public class TestRewriteTablePathsAction extends TestBase {
     // in a new manifest, which will cause duplicate DeleteFile objects when processing
     tableWithPosDeletes.newRowDelta().addDeletes(positionDeletes).commit();
 
-    // This should NOT throw AlreadyExistsException
     RewriteTablePath.Result result =
         actions()
             .rewriteTablePath(tableWithPosDeletes)
