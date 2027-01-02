@@ -19,13 +19,13 @@
 package org.apache.iceberg;
 
 import java.util.List;
+import org.apache.iceberg.ManifestFilterManager.SpecAwarePartitionSet;
 import org.apache.iceberg.expressions.Expressions;
-import org.apache.iceberg.util.PartitionSet;
 
 public class BaseReplacePartitions extends MergingSnapshotProducer<ReplacePartitions>
     implements ReplacePartitions {
 
-  private final PartitionSet replacedPartitions;
+  private final SpecAwarePartitionSet replacedPartitions;
   private Long startingSnapshotId;
   private boolean validateConflictingData = false;
   private boolean validateConflictingDeletes = false;
@@ -33,7 +33,7 @@ public class BaseReplacePartitions extends MergingSnapshotProducer<ReplacePartit
   BaseReplacePartitions(String tableName, TableOperations ops) {
     super(tableName, ops);
     set(SnapshotSummary.REPLACE_PARTITIONS_PROP, "true");
-    replacedPartitions = PartitionSet.create(ops.current().specsById());
+    this.replacedPartitions = new SpecAwarePartitionSet(() -> ops.current().specsById());
   }
 
   @Override
@@ -91,7 +91,8 @@ public class BaseReplacePartitions extends MergingSnapshotProducer<ReplacePartit
         validateAddedDataFiles(
             currentMetadata, startingSnapshotId, Expressions.alwaysTrue(), parent);
       } else {
-        validateAddedDataFiles(currentMetadata, startingSnapshotId, replacedPartitions, parent);
+        validateAddedDataFiles(
+            currentMetadata, startingSnapshotId, replacedPartitions.asPartitionSet(), parent);
       }
     }
 
@@ -102,8 +103,10 @@ public class BaseReplacePartitions extends MergingSnapshotProducer<ReplacePartit
         validateNoNewDeleteFiles(
             currentMetadata, startingSnapshotId, Expressions.alwaysTrue(), parent);
       } else {
-        validateDeletedDataFiles(currentMetadata, startingSnapshotId, replacedPartitions, parent);
-        validateNoNewDeleteFiles(currentMetadata, startingSnapshotId, replacedPartitions, parent);
+        validateDeletedDataFiles(
+            currentMetadata, startingSnapshotId, replacedPartitions.asPartitionSet(), parent);
+        validateNoNewDeleteFiles(
+            currentMetadata, startingSnapshotId, replacedPartitions.asPartitionSet(), parent);
       }
     }
   }

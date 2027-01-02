@@ -40,6 +40,7 @@ import org.apache.iceberg.io.CloseableIterable;
 import org.apache.iceberg.relocated.com.google.common.base.Joiner;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
+import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
@@ -70,11 +71,11 @@ abstract class ManifestFilterManager<F extends ContentFile<F>> {
     }
   }
 
-  private final Map<Integer, PartitionSpec> specsById;
-  private final PartitionSet deleteFilePartitions;
+  private final Supplier<Map<Integer, PartitionSpec>> specsByIdSupplier;
+  private final SpecAwarePartitionSet deleteFilePartitions;
   private final Set<F> deleteFiles = newFileSet();
   private final Set<String> manifestsWithDeletes = Sets.newHashSet();
-  private final PartitionSet dropPartitions;
+  private final SpecAwarePartitionSet dropPartitions;
   private final Set<String> deletePaths = Sets.newHashSet();
   // count of manifests that were rewritten with different manifest entry status during filtering
   private final AtomicInteger replacedManifestsCount = new AtomicInteger(0);
@@ -100,10 +101,21 @@ abstract class ManifestFilterManager<F extends ContentFile<F>> {
 
   protected ManifestFilterManager(
       Map<Integer, PartitionSpec> specsById, Supplier<ExecutorService> executorSupplier) {
-    this.specsById = specsById;
-    this.deleteFilePartitions = PartitionSet.create(specsById);
-    this.dropPartitions = PartitionSet.create(specsById);
+    this(specsById == null ? null : () -> ImmutableMap.copyOf(specsById), executorSupplier);
+  }
+
+  protected ManifestFilterManager(
+      Supplier<Map<Integer, PartitionSpec>> specsByIdSupplier,
+      Supplier<ExecutorService> executorSupplier) {
+    this.specsByIdSupplier =
+        Preconditions.checkNotNull(specsByIdSupplier, "Invalid specs supplier: null");
+    this.deleteFilePartitions = new SpecAwarePartitionSet(this.specsByIdSupplier);
+    this.dropPartitions = new SpecAwarePartitionSet(this.specsByIdSupplier);
     this.workerPoolSupplier = executorSupplier;
+  }
+
+  private Map<Integer, PartitionSpec> specsById() {
+    return specsByIdSupplier.get();
   }
 
   protected abstract void deleteFile(String location);
@@ -181,14 +193,13 @@ abstract class ManifestFilterManager<F extends ContentFile<F>> {
     Preconditions.checkNotNull(file, "Cannot delete file: null");
     invalidateFilteredCache();
 
+    deleteFilePartitions.add(file.specId(), file.partition());
+    deleteFiles.add(file);
     if (file.manifestLocation() == null) {
       this.allDeletesReferenceManifests = false;
     } else {
       manifestsWithDeletes.add(file.manifestLocation());
     }
-
-    deleteFiles.add(file);
-    deleteFilePartitions.add(file.specId(), file.partition());
   }
 
   /** Add a specific path to be deleted in the new snapshot. */
@@ -260,9 +271,10 @@ abstract class ManifestFilterManager<F extends ContentFile<F>> {
    */
   SnapshotSummary.Builder buildSummary(Iterable<ManifestFile> manifests) {
     SnapshotSummary.Builder summaryBuilder = SnapshotSummary.builder();
+    Map<Integer, PartitionSpec> currentSpecs = specsById();
 
     for (ManifestFile manifest : manifests) {
-      PartitionSpec manifestSpec = specsById.get(manifest.partitionSpecId());
+      PartitionSpec manifestSpec = currentSpecs.get(manifest.partitionSpecId());
       Pair<Set<F>, Integer> result = filteredManifestResults.get(manifest);
       if (result != null) {
         for (F file : result.first()) {
@@ -434,7 +446,7 @@ abstract class ManifestFilterManager<F extends ContentFile<F>> {
     if (deleteExpression != null && deleteExpression != Expressions.alwaysFalse()) {
       ManifestEvaluator manifestEvaluator =
           ManifestEvaluator.forRowFilter(
-              deleteExpression, specsById.get(manifest.partitionSpecId()), caseSensitive);
+              deleteExpression, specsById().get(manifest.partitionSpecId()), caseSensitive);
       return manifestEvaluator.eval(manifest);
     }
 
@@ -443,7 +455,7 @@ abstract class ManifestFilterManager<F extends ContentFile<F>> {
 
   private boolean canContainDroppedPartitions(ManifestFile manifest) {
     if (!dropPartitions.isEmpty()) {
-      return ManifestFileUtil.canContainAny(manifest, dropPartitions, specsById);
+      return ManifestFileUtil.canContainAny(manifest, dropPartitions.asPartitionSet(), specsById());
     }
 
     return false;
@@ -453,7 +465,8 @@ abstract class ManifestFilterManager<F extends ContentFile<F>> {
     if (!deletePaths.isEmpty()) {
       return true;
     } else if (!deleteFiles.isEmpty()) {
-      return ManifestFileUtil.canContainAny(manifest, deleteFilePartitions, specsById);
+      return ManifestFileUtil.canContainAny(
+          manifest, deleteFilePartitions.asPartitionSet(), specsById());
     } else if (!removedDataFilePaths.isEmpty()) {
       return true;
     }
@@ -641,6 +654,45 @@ abstract class ManifestFilterManager<F extends ContentFile<F>> {
             Pair.of(inclusive, strict));
       }
       return metricsEvaluators.get(partition);
+    }
+  }
+
+  static final class SpecAwarePartitionSet {
+    private final Supplier<Map<Integer, PartitionSpec>> specsSupplier;
+    private Map<Integer, PartitionSpec> specs;
+    private PartitionSet partitions;
+
+    SpecAwarePartitionSet(Supplier<Map<Integer, PartitionSpec>> specsSupplier) {
+      this.specsSupplier = specsSupplier;
+      this.specs = ImmutableMap.copyOf(specsSupplier.get());
+      this.partitions = PartitionSet.create(this.specs);
+    }
+
+    boolean isEmpty() {
+      return partitions.isEmpty();
+    }
+
+    boolean contains(int specId, StructLike partition) {
+      return partitions.contains(specId, partition);
+    }
+
+    PartitionSet asPartitionSet() {
+      return partitions;
+    }
+
+    void add(int specId, StructLike partition) {
+      if (!specs.containsKey(specId)) {
+        Map<Integer, PartitionSpec> refreshed = specsSupplier.get();
+        Preconditions.checkArgument(
+            refreshed.containsKey(specId), "Cannot find partition spec %s", specId);
+        Map<Integer, PartitionSpec> merged = Maps.newHashMap(this.specs);
+        merged.putAll(refreshed);
+        this.specs = ImmutableMap.copyOf(merged);
+        PartitionSet updated = PartitionSet.create(this.specs);
+        updated.addAll(partitions);
+        this.partitions = updated;
+      }
+      partitions.add(specId, partition);
     }
   }
 }
