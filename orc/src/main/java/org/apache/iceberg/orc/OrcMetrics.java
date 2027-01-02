@@ -246,12 +246,14 @@ public class OrcMetrics {
         min = fieldMetrics.lowerBound();
       } else {
         // imported files will not have metrics that were tracked by Iceberg, so fall back to the
-        // file's metrics.
-        min =
-            replaceNaN(
-                ((DoubleColumnStatistics) columnStats).getMinimum(), Double.NEGATIVE_INFINITY);
-        if (type.typeId() == Type.TypeID.FLOAT) {
-          min = ((Double) min).floatValue();
+        // file's metrics. NaN statistics mean the bounds are unreliable, so omit both bounds
+        // rather than recording infinite bounds that no row holds.
+        DoubleColumnStatistics doubleStats = (DoubleColumnStatistics) columnStats;
+        if (hasNonNaNBounds(doubleStats)) {
+          min = doubleStats.getMinimum();
+          if (type.typeId() == Type.TypeID.FLOAT) {
+            min = ((Double) min).floatValue();
+          }
         }
       }
     } else if (columnStats instanceof StringColumnStatistics) {
@@ -299,12 +301,14 @@ public class OrcMetrics {
         max = fieldMetrics.upperBound();
       } else {
         // imported files will not have metrics that were tracked by Iceberg, so fall back to the
-        // file's metrics.
-        max =
-            replaceNaN(
-                ((DoubleColumnStatistics) columnStats).getMaximum(), Double.POSITIVE_INFINITY);
-        if (type.typeId() == Type.TypeID.FLOAT) {
-          max = ((Double) max).floatValue();
+        // file's metrics. NaN statistics mean the bounds are unreliable, so omit both bounds
+        // rather than recording infinite bounds that no row holds.
+        DoubleColumnStatistics doubleStats = (DoubleColumnStatistics) columnStats;
+        if (hasNonNaNBounds(doubleStats)) {
+          max = doubleStats.getMaximum();
+          if (type.typeId() == Type.TypeID.FLOAT) {
+            max = ((Double) max).floatValue();
+          }
         }
       }
     } else if (columnStats instanceof StringColumnStatistics) {
@@ -331,6 +335,10 @@ public class OrcMetrics {
         Conversions.toByteBuffer(type, truncateIfNeeded(Bound.UPPER, type, max, metricsMode)));
   }
 
+  private static boolean hasNonNaNBounds(DoubleColumnStatistics doubleStats) {
+    return !Double.isNaN(doubleStats.getMinimum()) && !Double.isNaN(doubleStats.getMaximum());
+  }
+
   private static long timestampBound(Type type, Instant instant) {
     // timestamp_ns columns store bounds as nanoseconds from epoch, while timestamp columns store
     // microseconds (see Conversions for TIMESTAMP and TIMESTAMP_NANO).
@@ -338,10 +346,6 @@ public class OrcMetrics {
       return ChronoUnit.NANOS.between(DateTimeUtil.EPOCH, instant.atOffset(ZoneOffset.UTC));
     }
     return DateTimeUtil.microsFromInstant(instant);
-  }
-
-  private static Object replaceNaN(double value, double replacement) {
-    return Double.isNaN(value) ? replacement : value;
   }
 
   private static Object truncateIfNeeded(
