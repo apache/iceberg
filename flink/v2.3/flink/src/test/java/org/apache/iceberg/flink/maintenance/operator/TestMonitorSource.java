@@ -61,7 +61,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
-class TestMonitorSource extends OperatorTestBase {
+class TestMonitorSource extends MiniClusterTestBase {
   private static final TableChange EMPTY_EVENT = TableChange.empty();
   private static final RateLimiterStrategy HIGH_RATE = RateLimiterStrategy.perSecond(100.0);
   private static final RateLimiterStrategy LOW_RATE = RateLimiterStrategy.perSecond(1.0 / 10000.0);

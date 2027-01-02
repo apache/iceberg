@@ -22,6 +22,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 
 import org.apache.flink.metrics.groups.UnregisteredMetricsGroup;
+import org.apache.flink.streaming.util.OneInputStreamOperatorTestHarness;
 import org.apache.flink.table.data.GenericRowData;
 import org.apache.flink.table.data.RowData;
 import org.apache.iceberg.io.TaskWriter;
@@ -62,6 +63,19 @@ class TestIcebergSinkWriter {
     sinkWriter.close();
 
     assertThat(committed.aborted).isEqualTo(0);
+  }
+
+  @Test
+  void streamWriterCloseDoesNotFailWhenWriterCloseFails() throws Exception {
+    TestTaskWriterFactory factory = new TestTaskWriterFactory(true);
+    OneInputStreamOperatorTestHarness<RowData, FlinkWriteResult> testHarness =
+        new OneInputStreamOperatorTestHarness<>(new IcebergStreamWriter<>(TABLE, factory), 1, 1, 0);
+    testHarness.setup();
+    testHarness.open();
+
+    assertThatCode(testHarness::close).doesNotThrowAnyException();
+
+    assertThat(factory.current.aborted).isEqualTo(1);
   }
 
   private static IcebergSinkWriter sinkWriter(TestTaskWriterFactory factory) {

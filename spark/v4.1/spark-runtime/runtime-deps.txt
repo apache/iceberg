@@ -35,5 +35,5 @@ org.jspecify:jspecify:1.0
 org.locationtech.jts:jts-core:1.20
 org.projectnessie.nessie:nessie-client:0.110
 org.projectnessie.nessie:nessie-model:0.110
-org.roaringbitmap:RoaringBitmap:1.6
+org.roaringbitmap:RoaringBitmap:1.7
 org.threeten:threeten-extra:1.7

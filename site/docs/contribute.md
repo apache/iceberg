@@ -483,6 +483,7 @@ This helps separate logical sections of the code, making it easier to read and d
 - Test class names must start with `Test`, for example `TestExample`.
 - Omit the `public` modifier for test classes, test methods, and lifecycle methods for newly added tests.
 - Omit the `test` prefix for newly added test methods.
+- When adding tests to an existing class, follow the naming and access modifiers of its other tests.
 
 ### AssertJ
 

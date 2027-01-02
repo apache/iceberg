@@ -393,7 +393,10 @@ public class TestSchemaUpdate {
             Types.GeometryType.crs84(),
             Types.GeometryType.of("srid:3857"),
             Types.GeographyType.crs84(),
-            Types.GeographyType.of("srid:4269", EdgeAlgorithm.KARNEY));
+            Types.GeographyType.of("srid:4269", EdgeAlgorithm.KARNEY),
+            Types.VectorType.of(Types.VectorType.ElementType.FLOAT32, 768),
+            Types.VectorType.of(Types.VectorType.ElementType.FLOAT32, 1536),
+            Types.VectorType.of(Types.VectorType.ElementType.FLOAT64, 768));
 
     for (Type.PrimitiveType fromType : primitives) {
       for (Type.PrimitiveType toType : primitives) {
@@ -2740,7 +2743,7 @@ public class TestSchemaUpdate {
   void cannotAddColumnToFileColumn() {
     assertThatThrownBy(() -> fileUpdate().addColumn("photo", "extra", Types.StringType.get()))
         .isInstanceOf(IllegalArgumentException.class)
-        .hasMessage("Cannot add to non-struct column: photo: file");
+        .hasMessage("Cannot add fields to file column: photo");
   }
 
   @Test

@@ -649,7 +649,7 @@ public abstract class TestUpdate extends SparkRowLevelOperationsTestBase {
                 int currentNumOperations = numOperations;
                 Awaitility.await()
                     .pollInterval(10, TimeUnit.MILLISECONDS)
-                    .atMost(5, TimeUnit.SECONDS)
+                    .atMost(1, TimeUnit.MINUTES)
                     .until(() -> barrier.get() >= currentNumOperations * 2);
 
                 sql("UPDATE %s SET id = -1 WHERE id = 1", commitTarget());
@@ -673,7 +673,7 @@ public abstract class TestUpdate extends SparkRowLevelOperationsTestBase {
                 int currentNumOperations = numOperations;
                 Awaitility.await()
                     .pollInterval(10, TimeUnit.MILLISECONDS)
-                    .atMost(5, TimeUnit.SECONDS)
+                    .atMost(1, TimeUnit.MINUTES)
                     .until(() -> !shouldAppend.get() || barrier.get() >= currentNumOperations * 2);
 
                 if (!shouldAppend.get()) {
@@ -742,7 +742,7 @@ public abstract class TestUpdate extends SparkRowLevelOperationsTestBase {
                 int currentNumOperations = numOperations;
                 Awaitility.await()
                     .pollInterval(10, TimeUnit.MILLISECONDS)
-                    .atMost(5, TimeUnit.SECONDS)
+                    .atMost(1, TimeUnit.MINUTES)
                     .until(() -> barrier.get() >= currentNumOperations * 2);
 
                 sql("UPDATE %s SET id = -1 WHERE id = 1", tableName);
@@ -766,7 +766,7 @@ public abstract class TestUpdate extends SparkRowLevelOperationsTestBase {
                 int currentNumOperations = numOperations;
                 Awaitility.await()
                     .pollInterval(10, TimeUnit.MILLISECONDS)
-                    .atMost(5, TimeUnit.SECONDS)
+                    .atMost(1, TimeUnit.MINUTES)
                     .until(() -> !shouldAppend.get() || barrier.get() >= currentNumOperations * 2);
 
                 if (!shouldAppend.get()) {

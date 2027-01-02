@@ -50,8 +50,7 @@ public class AdaptiveMetadataTestBase {
   protected static final int BUCKETS_NUMBER = 16;
 
   // Partition spec used to create tables
-  public static final PartitionSpec SPEC =
-      PartitionSpec.builderFor(SCHEMA).bucket("data", BUCKETS_NUMBER).build();
+  public static final PartitionSpec SPEC = PartitionSpec.builderFor(SCHEMA).identity("id").build();
 
   public static final DataFile FILE_A =
       DataFiles.builder(SPEC)
@@ -89,6 +88,14 @@ public class AdaptiveMetadataTestBase {
           .withPartition(TestHelpers.Row.of(1))
           .withRecordCount(1)
           .withSplitOffsets(ImmutableList.of(1L))
+          .build();
+
+  static final DataFile FILE_C =
+      DataFiles.builder(SPEC)
+          .withPath("file:/warehouse/table/data/data_bucket=2/data-c.parquet")
+          .withFileSizeInBytes(10)
+          .withPartition(TestHelpers.Row.of(2))
+          .withRecordCount(1)
           .build();
 
   private static final Iterator<FileContent> ALL_DATA_FILES = Iterators.cycle(FileContent.DATA);
@@ -176,7 +183,8 @@ public class AdaptiveMetadataTestBase {
       throws IOException {
     Types.StructType contentStatsType =
         StatsUtil.statsWriteSchema(table.schema(), MetricsConfig.forTable(table));
-    TrackedFileAdapters.DataTrackedFile wrapper = TrackedFileAdapters.forDataFile(table.schema());
+    TrackedFileAdapters.DataTrackedFile wrapper =
+        TrackedFileAdapters.forDataFile(table.schema(), table.specs());
 
     V4ManifestWriter writer =
         V4ManifestWriter.createLeaf(
@@ -296,7 +304,7 @@ public class AdaptiveMetadataTestBase {
       }
 
       if (timestamps != null) {
-        assertThat(file.tracking().snapshotTimestampMicros())
+        assertThat(file.tracking().timestampMicros())
             .as("Snapshot timestamp")
             .isEqualTo(timestamps.next());
       }

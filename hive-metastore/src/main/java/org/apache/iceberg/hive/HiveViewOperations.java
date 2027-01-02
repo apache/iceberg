@@ -250,7 +250,8 @@ final class HiveViewOperations extends BaseViewOperations implements HiveOperati
       throw new CommitFailedException(e);
 
     } finally {
-      HiveOperationsBase.cleanupMetadataAndUnlock(io(), commitStatus, newMetadataLocation, lock);
+      HiveOperationsBase.cleanupMetadataAndUnlock(
+          io(), commitStatus, newMetadataLocation, metadata.metadataFileLocation(), lock);
     }
 
     LOG.info(

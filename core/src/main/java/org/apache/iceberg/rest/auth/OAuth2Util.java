@@ -499,6 +499,12 @@ public class OAuth2Util {
      */
     public Pair<Integer, TimeUnit> refresh(RESTClient client) {
       if (token() != null && config.keepRefreshed()) {
+        if (!config.exchangeEnabled() && !config.clientCredentialsRefreshEnabled()) {
+          LOG.warn(
+              "Not refreshing token: token exchange and client credentials refresh are disabled");
+          return null;
+        }
+
         AtomicReference<OAuthTokenResponse> ref = new AtomicReference<>(null);
         boolean isSuccessful =
             Tasks.foreach(ref)
@@ -620,6 +626,7 @@ public class OAuth2Util {
                   .token(token)
                   .tokenType(OAuth2Properties.ACCESS_TOKEN_TYPE)
                   .expiresAtMillis(OAuth2Util.expiresAtMillis(token))
+                  .clientCredentialsRefreshEnabled(false)
                   .build());
 
       long startTimeMillis = System.currentTimeMillis();
@@ -665,7 +672,16 @@ public class OAuth2Util {
               parent.scope(),
               parent.oauth2ServerUri(),
               parent.optionalOAuthParams());
-      return fromTokenResponse(client, executor, response, startTimeMillis, parent, credential);
+      // the token was issued to the credential's client, so the credential may refresh it
+      return fromTokenResponse(
+          client,
+          executor,
+          response,
+          startTimeMillis,
+          parent,
+          credential,
+          parent.config().exchangeEnabled(),
+          true);
     }
 
     public static AuthSession fromTokenResponse(
@@ -675,7 +691,14 @@ public class OAuth2Util {
         long startTimeMillis,
         AuthSession parent) {
       return fromTokenResponse(
-          client, executor, response, startTimeMillis, parent, parent.credential());
+          client,
+          executor,
+          response,
+          startTimeMillis,
+          parent,
+          parent.credential(),
+          parent.config().exchangeEnabled(),
+          parent.config().clientCredentialsRefreshEnabled());
     }
 
     private static AuthSession fromTokenResponse(
@@ -684,7 +707,9 @@ public class OAuth2Util {
         OAuthTokenResponse response,
         long startTimeMillis,
         AuthSession parent,
-        String credential) {
+        String credential,
+        boolean exchangeEnabled,
+        boolean clientCredentialsRefreshEnabled) {
       // issued_token_type is required in RFC 8693 but not in RFC 6749,
       // thus assume type is access_token for compatibility with RFC 6749.
       // See https://datatracker.ietf.org/doc/html/rfc6749#section-4.4.3
@@ -701,6 +726,8 @@ public class OAuth2Util {
                   .token(response.token())
                   .tokenType(issuedTokenType)
                   .credential(credential)
+                  .exchangeEnabled(exchangeEnabled)
+                  .clientCredentialsRefreshEnabled(clientCredentialsRefreshEnabled)
                   .expiresAtMillis(OAuth2Util.expiresAtMillis(response.token()))
                   .build());
 
@@ -734,7 +761,15 @@ public class OAuth2Util {
               parent.scope(),
               parent.oauth2ServerUri(),
               parent.optionalOAuthParams());
-      return fromTokenResponse(client, executor, response, startTimeMillis, parent);
+      return fromTokenResponse(
+          client,
+          executor,
+          response,
+          startTimeMillis,
+          parent,
+          parent.credential(),
+          parent.config().exchangeEnabled(),
+          false);
     }
   }
 }

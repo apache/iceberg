@@ -164,7 +164,7 @@ Before/after patterns (members: nastra, amogh-jahagirdar, RussellSpitzer):
 
 ## 13. Naming and structure
 
-[TST-13.1] New test classes and methods are package-private. New methods drop the `test` prefix (AGENTS.md). An existing class keeps its own pattern. (members: nastra, amogh-jahagirdar, danielcweeks, pvary, RussellSpitzer, szehon-ho, singhpk234, stevenzwu) "nit: Keep the test naming pattern per file pls." — pvary
+[TST-13.1] New test classes and their methods are package-private and drop the `test` prefix. Tests added to an existing class follow the naming and access modifiers of its other tests (AGENTS.md). (members: nastra, amogh-jahagirdar, danielcweeks, pvary, RussellSpitzer, szehon-ho, singhpk234, stevenzwu) "nit: Keep the test naming pattern per file pls." — pvary
 
 [TST-13.2] Delete comments that restate the test name or code, narrate the PR or history, use "we" or "I", or read as AI-generated. Keep a one-line scenario comment only for multi-step race timelines. (members: nastra, rdblue, amogh-jahagirdar, szehon-ho, pvary, danielcweeks, stevenzwu) "AI generated comments are a bit confusing IMO, so let's omit this one here as well" — nastra
 

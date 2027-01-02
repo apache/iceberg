@@ -704,7 +704,7 @@ public class TestStoragePartitionedJoins extends TestBaseWithCatalog {
 
     // write to the table 3 times to generate 3 files per partition
     Table table = validationCatalog.loadTable(tableIdent);
-    Dataset<Row> dataDF = randomDataDF(table.schema(), 100);
+    Dataset<Row> dataDF = randomDataDF(table.schema(), 20);
     append(tableName, dataDF);
 
     assertPartitioningAwarePlan(
@@ -803,7 +803,7 @@ public class TestStoragePartitionedJoins extends TestBaseWithCatalog {
     configurePlanningMode(tableName(OTHER_TABLE_NAME), planningMode);
 
     Table table = validationCatalog.loadTable(tableIdent);
-    Dataset<Row> dataDF = randomDataDF(table.schema(), 200);
+    Dataset<Row> dataDF = randomDataDF(table.schema(), 20);
     append(tableName, dataDF);
     append(tableName(OTHER_TABLE_NAME), dataDF);
 

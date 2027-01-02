@@ -116,10 +116,11 @@ class RootManifestProducer implements ProducerActions {
     RootMetadata root = RootMetadata.fromSnapshot(base, parent, io);
 
     manifestLocations.clear();
+    TableMetadata current = ops.current();
+    TrackedFileAdapters.DataTrackedFile wrapper =
+        TrackedFileAdapters.forDataFile(current.schema(), current.specsById());
     V4ManifestWriter rootWriter = newRootWriter(base, attemptSequenceNumber, base.nextRowId());
     try (rootWriter) {
-      TrackedFileAdapters.DataTrackedFile wrapper =
-          TrackedFileAdapters.forDataFile(ops.current().schema());
       for (DataFile added : appendedDataFiles) {
         rootWriter.append(wrapper.wrap(added));
       }
@@ -237,11 +238,19 @@ class RootManifestProducer implements ProducerActions {
         List<TrackedFile> dataManifests =
             Lists.transform(
                 snapshot.dataManifests(io),
-                manifest -> TrackedFileAdapters.asTrackedFile(manifest, snapshotTimestampMicros));
+                manifest ->
+                    TrackedFileAdapters.asTrackedFile(
+                        GenericManifestFile.copyOf(manifest)
+                            .withTimestampMicros(snapshotTimestampMicros)
+                            .build()));
         List<TrackedFile> deleteManifests =
             Lists.transform(
                 snapshot.deleteManifests(io),
-                manifest -> TrackedFileAdapters.asTrackedFile(manifest, snapshotTimestampMicros));
+                manifest ->
+                    TrackedFileAdapters.asTrackedFile(
+                        GenericManifestFile.copyOf(manifest)
+                            .withTimestampMicros(snapshotTimestampMicros)
+                            .build()));
         return new RootMetadata(ImmutableList.of(), dataManifests, deleteManifests);
       }
 

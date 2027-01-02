@@ -52,14 +52,6 @@ class TrackedFileAdapters {
     return ((TrackedDataFile) file).file();
   }
 
-  static TrackedFile asTrackedFile(DataFile file, Schema tableSchema) {
-    if (file instanceof TrackedDataFile wrapped) {
-      return wrapped.file();
-    }
-
-    return forDataFile(tableSchema).wrap(file);
-  }
-
   static DeleteFile asDVDeleteFile(TrackedFile file, Map<Integer, PartitionSpec> specsById) {
     Preconditions.checkArgument(
         file.contentType() == FileContent.DATA,
@@ -74,16 +66,29 @@ class TrackedFileAdapters {
             || file.contentType() == FileContent.DELETE_MANIFEST,
         "Invalid content type for ManifestFile: %s",
         file.contentType());
-    return new TrackedManifestFile(file);
+    return new TrackedManifestFile(file, file.specId());
   }
 
-  static TrackedFile asTrackedFile(ManifestFile file, long parentSnapshotTimestampMicros) {
-    return new ManifestTrackedFile(parentSnapshotTimestampMicros).wrap(file);
+  static ManifestFile asManifestFile(TrackedFile file, Map<Integer, PartitionSpec> specsById) {
+    Preconditions.checkArgument(
+        file.contentType() == FileContent.DATA_MANIFEST
+            || file.contentType() == FileContent.DELETE_MANIFEST,
+        "Invalid content type for ManifestFile: %s",
+        file.contentType());
+    if (file.manifestInfo().formatVersion() < TableMetadata.MIN_FORMAT_VERSION_PARQUET_MANIFESTS) {
+      return new TrackedManifestFile(file, resolveSpecId(file, specsById));
+    }
+
+    return new TrackedManifestFile(file, file.specId());
+  }
+
+  static TrackedFile asTrackedFile(ManifestFile file) {
+    return new ManifestTrackedFile().wrap(file);
   }
 
   /** Returns a reusable adapter from {@link DataFile} to {@link TrackedFile}. */
-  static DataTrackedFile forDataFile(Schema tableSchema) {
-    return new DataTrackedFile(tableSchema);
+  static DataTrackedFile forDataFile(Schema tableSchema, Map<Integer, PartitionSpec> specsById) {
+    return new DataTrackedFile(tableSchema, specsById);
   }
 
   /** Shared base for data and delete file adapters. */
@@ -137,12 +142,6 @@ class TrackedFileAdapters {
     public Long fileSequenceNumber() {
       Tracking tracking = tracking();
       return tracking != null ? tracking.fileSequenceNumber() : null;
-    }
-
-    @Override
-    public Long lastUpdatedTimestampMicros() {
-      Tracking tracking = tracking();
-      return tracking != null ? tracking.snapshotTimestampMicros() : null;
     }
   }
 
@@ -247,6 +246,11 @@ class TrackedFileAdapters {
     @Override
     public Long firstRowId() {
       return tracking() != null ? tracking().firstRowId() : null;
+    }
+
+    @Override
+    public Long lastUpdatedTimestampMicros() {
+      return tracking() != null ? tracking().timestampMicros() : null;
     }
 
     @Override
@@ -410,9 +414,11 @@ class TrackedFileAdapters {
   /** Adapts a TrackedFile to {@link ManifestFile}. */
   private static class TrackedManifestFile implements ManifestFile {
     private final TrackedFile file;
+    private final Integer specId;
 
-    private TrackedManifestFile(TrackedFile file) {
+    private TrackedManifestFile(TrackedFile file, Integer specId) {
       this.file = file;
+      this.specId = specId;
     }
 
     @Override
@@ -427,8 +433,12 @@ class TrackedFileAdapters {
 
     @Override
     public int partitionSpecId() {
+      if (specId != null) {
+        return specId;
+      }
+
       throw new UnsupportedOperationException(
-          "v4 manifests are not bound to a single partition spec");
+          "Cannot determine partition spec ID for manifest: " + file.location());
     }
 
     @Override
@@ -527,8 +537,8 @@ class TrackedFileAdapters {
     }
 
     @Override
-    public Long snapshotTimestampMicros() {
-      return file.tracking() != null ? file.tracking().snapshotTimestampMicros() : null;
+    public Long timestampMicros() {
+      return file.tracking() != null ? file.tracking().timestampMicros() : null;
     }
 
     @Override
@@ -543,7 +553,7 @@ class TrackedFileAdapters {
 
     @Override
     public ManifestFile copy() {
-      return new TrackedManifestFile(file.copy());
+      return new TrackedManifestFile(file.copy(), specId);
     }
   }
 
@@ -556,8 +566,8 @@ class TrackedFileAdapters {
     private DataFile file;
     private ContentStats stats;
 
-    DataTrackedFile(Schema tableSchema) {
-      this.statsWrapper = new MapBackedContentStats(tableSchema);
+    DataTrackedFile(Schema tableSchema, Map<Integer, PartitionSpec> specsById) {
+      this.statsWrapper = new MapBackedContentStats(tableSchema, specsById);
     }
 
     /**
@@ -599,8 +609,9 @@ class TrackedFileAdapters {
           "Invalid content for data file: %s",
           newFile.content());
 
+      MapBackedContentStats wrappedStats = statsWrapper.wrap(newFile);
       this.file = newFile;
-      this.stats = hasContentStats(newFile) ? statsWrapper.wrap(newFile) : null;
+      this.stats = wrappedStats.isEmpty() ? null : wrappedStats;
     }
 
     @Override
@@ -698,15 +709,13 @@ class TrackedFileAdapters {
   /** Adapts a {@link ManifestFile} to {@link TrackedFile}. */
   static class ManifestTrackedFile implements TrackedFile {
     private final WrappedManifestInfo manifestInfo = new WrappedManifestInfo();
-    private final WrappedManifestTracking trackingWrapper;
+    private final WrappedManifestTracking trackingWrapper = new WrappedManifestTracking();
     private Tracking tracking;
     private ManifestFile manifest;
     private long recordCount;
     private FileContent contentType;
 
-    ManifestTrackedFile(long parentSnapshotTimestampMicros) {
-      this.trackingWrapper = new WrappedManifestTracking(parentSnapshotTimestampMicros);
-    }
+    ManifestTrackedFile() {}
 
     /**
      * Re-points this adapter at {@code newManifest}. Converts the manifest's own fields only;
@@ -951,8 +960,8 @@ class TrackedFileAdapters {
     }
 
     @Override
-    public Long snapshotTimestampMicros() {
-      return null;
+    public Long timestampMicros() {
+      return entry.file().lastUpdatedTimestampMicros();
     }
 
     @Override
@@ -973,12 +982,7 @@ class TrackedFileAdapters {
   }
 
   private static class WrappedManifestTracking implements Tracking {
-    private final long parentSnapshotTimestampMicros;
     private ManifestFile manifest = null;
-
-    WrappedManifestTracking(long parentSnapshotTimestampMicros) {
-      this.parentSnapshotTimestampMicros = parentSnapshotTimestampMicros;
-    }
 
     WrappedManifestTracking wrap(ManifestFile newManifest) {
       this.manifest = newManifest;
@@ -1027,10 +1031,8 @@ class TrackedFileAdapters {
     }
 
     @Override
-    public Long snapshotTimestampMicros() {
-      // Pre-v4 manifests have no snapshot timestamp, so use the parent snapshot's timestamp. It's
-      // the latest time they could have changed.
-      return parentSnapshotTimestampMicros;
+    public Long timestampMicros() {
+      return manifest.timestampMicros();
     }
 
     @Override
@@ -1055,18 +1057,6 @@ class TrackedFileAdapters {
       case ADDED -> EntryStatus.ADDED;
       case DELETED -> EntryStatus.DELETED;
     };
-  }
-
-  private static boolean hasContentStats(ContentFile<?> file) {
-    return isPresent(file.valueCounts())
-        || isPresent(file.nullValueCounts())
-        || isPresent(file.nanValueCounts())
-        || isPresent(file.lowerBounds())
-        || isPresent(file.upperBounds());
-  }
-
-  private static boolean isPresent(Map<?, ?> map) {
-    return map != null && !map.isEmpty();
   }
 
   /**

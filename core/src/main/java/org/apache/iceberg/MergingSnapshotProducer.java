@@ -509,7 +509,7 @@ abstract class MergingSnapshotProducer<ThisT> extends SnapshotProducer<ThisT> {
 
   @Override
   public List<ManifestFile> apply(TableMetadata base, Snapshot parent) {
-    List<ManifestFile> manifests = manifestListProducer.apply(base, parent, targetBranch());
+    List<ManifestFile> manifests = manifestListProducer.apply(base, parent);
 
     List<DataFile> deletedDataFiles = manifestListProducer.deletedDataFiles();
     List<DeleteFile> deletedDeleteFiles = manifestListProducer.deletedDeleteFiles();

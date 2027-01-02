@@ -858,7 +858,7 @@ class TestV4TrackedFileWrappers {
     when(tracking.snapshotId()).thenReturn(COMMIT_SNAPSHOT_ID);
     when(tracking.fileSequenceNumber()).thenReturn(null);
     when(tracking.firstRowId()).thenReturn(null);
-    when(tracking.snapshotTimestampMicros()).thenReturn(PREVIOUS_SNAPSHOT_TIMESTAMP);
+    when(tracking.timestampMicros()).thenReturn(PREVIOUS_SNAPSHOT_TIMESTAMP);
 
     LeafTrackedFileWrapper wrapper =
         new LeafTrackedFileWrapper(
@@ -880,7 +880,7 @@ class TestV4TrackedFileWrappers {
     when(tracking.snapshotId()).thenReturn(COMMIT_SNAPSHOT_ID);
     when(tracking.fileSequenceNumber()).thenReturn(null);
     when(tracking.firstRowId()).thenReturn(null);
-    when(tracking.snapshotTimestampMicros()).thenReturn(PREVIOUS_SNAPSHOT_TIMESTAMP);
+    when(tracking.timestampMicros()).thenReturn(PREVIOUS_SNAPSHOT_TIMESTAMP);
 
     RootTrackedFileWrapper wrapper =
         new RootTrackedFileWrapper(
@@ -903,7 +903,7 @@ class TestV4TrackedFileWrappers {
     Tracking tracking = mock(Tracking.class);
     when(tracking.status()).thenReturn(status);
     when(tracking.dataSequenceNumber()).thenReturn(5L);
-    when(tracking.snapshotTimestampMicros()).thenReturn(null);
+    when(tracking.timestampMicros()).thenReturn(null);
 
     LeafTrackedFileWrapper wrapper =
         new LeafTrackedFileWrapper(
@@ -928,7 +928,7 @@ class TestV4TrackedFileWrappers {
     when(tracking.snapshotId()).thenReturn(PREVIOUS_SNAPSHOT_ID);
     when(tracking.dataSequenceNumber()).thenReturn(PREVIOUS_DATA_SEQ);
     when(tracking.firstRowId()).thenReturn(PREVIOUS_FIRST_ROW_ID);
-    when(tracking.snapshotTimestampMicros()).thenReturn(null);
+    when(tracking.timestampMicros()).thenReturn(null);
 
     RootTrackedFileWrapper wrapper =
         new RootTrackedFileWrapper(
@@ -951,7 +951,7 @@ class TestV4TrackedFileWrappers {
     when(tracking.dataSequenceNumber()).thenReturn(null);
     when(tracking.fileSequenceNumber()).thenReturn(null);
     when(tracking.firstRowId()).thenReturn(null);
-    when(tracking.snapshotTimestampMicros()).thenReturn(null);
+    when(tracking.timestampMicros()).thenReturn(null);
 
     LeafTrackedFileWrapper wrapper =
         new LeafTrackedFileWrapper(

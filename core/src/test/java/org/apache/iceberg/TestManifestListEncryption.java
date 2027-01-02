@@ -99,7 +99,8 @@ public class TestManifestListEncryption {
           EXISTING_ROWS,
           DELETED_FILES,
           DELETED_ROWS,
-          FIRST_ROW_ID);
+          FIRST_ROW_ID,
+          null);
 
   @TempDir private File temp;
 
